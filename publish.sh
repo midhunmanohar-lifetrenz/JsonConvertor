@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds self-contained single-file releases.
-#   ./publish.sh            -> macOS Apple Silicon and Intel (.app + .dmg) and Windows x64 (.exe)
-#   ./publish.sh mac        -> macOS only (both); mac-arm64 / mac-x64 for one
+#   ./publish.sh            -> macOS Apple Silicon (.app + .dmg) and Windows x64 (.exe)
+#   ./publish.sh mac        -> macOS Apple Silicon only
 #   ./publish.sh win        -> Windows only
 # Output goes to ./dist
 set -euo pipefail
@@ -30,13 +30,30 @@ checksums() {
   (cd dist/release && rm -f SHA256SUMS.txt && shasum -a 256 *.zip *.dmg *.exe 2>/dev/null > SHA256SUMS.txt; cat SHA256SUMS.txt)
 }
 
-# publish_mac arm64|x64   (arm64 = Apple Silicon, x64 = Intel)
+# Sends the DMG to Apple, waits for the verdict and staples the ticket so it also opens offline.
+# Credentials, either one:
+#   NOTARY_PROFILE=<name>                                  (made once with: xcrun notarytool store-credentials)
+#   NOTARY_KEY_PATH=<AuthKey_XXXX.p8> NOTARY_KEY_ID=<id> NOTARY_ISSUER=<uuid>   (App Store Connect API key)
+notarize() {
+  local DMG="$1" AUTH=()
+  if [ -n "${NOTARY_PROFILE:-}" ]; then AUTH=(--keychain-profile "$NOTARY_PROFILE")
+  elif [ -n "${NOTARY_KEY_PATH:-}" ] && [ -n "${NOTARY_KEY_ID:-}" ] && [ -n "${NOTARY_ISSUER:-}" ]; then
+    AUTH=(--key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER")
+  else
+    echo "    signed but NOT notarized: no NOTARY_PROFILE or NOTARY_KEY_* credentials set"; return 0
+  fi
+  echo "    notarizing $(basename "$DMG") (usually a few minutes)..."
+  xcrun notarytool submit "$DMG" "${AUTH[@]}" --wait
+  xcrun stapler staple "$DMG"
+  xcrun stapler validate "$DMG"
+  spctl --assess --type open --context context:primary-signature -v "$DMG" || true
+}
+
+# Apple Silicon only (the app is not built for Intel Macs).
 publish_mac() {
-  local ARCH="$1"
+  local ARCH=arm64
   echo "==> macOS ${ARCH}"
-  # The Apple Silicon app keeps its usual place; the Intel one is built in its own folder.
   local APP="dist/JSON Converter Pro.app"
-  [ "$ARCH" = "x64" ] && APP="dist/intel/JSON Converter Pro.app"
   rm -rf "dist/osx-${ARCH}" "$APP"
   dotnet publish "$PROJECT" "${COMMON[@]}" -r "osx-${ARCH}" -o "dist/osx-${ARCH}"
   mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -66,9 +83,16 @@ publish_mac() {
   </dict></array>
 </dict></plist>
 PLIST
-  # Ad-hoc signature: required for Apple Silicon binaries to run. Replace with a Developer ID identity to distribute widely.
+  # Signing. Without CODESIGN_IDENTITY this is an ad-hoc signature (runs on this Mac and on Apple Silicon, but other
+  # Macs show the "could not verify" warning). With a "Developer ID Application: ..." identity the app is signed with the
+  # hardened runtime, which is what notarization requires. The same flags are used for both, so the ad-hoc build tests the real path.
   SIGN_ID="${CODESIGN_IDENTITY:--}"
-  codesign --force --deep --sign "$SIGN_ID" "$APP"
+  local STAMP="--timestamp=none"
+  [ "$SIGN_ID" != "-" ] && STAMP="--timestamp"
+  local FLAGS=(--force --options runtime "$STAMP" --entitlements installer/macos.entitlements --sign "$SIGN_ID")
+  for lib in "$APP"/Contents/MacOS/*.dylib; do codesign "${FLAGS[@]}" "$lib"; done
+  codesign "${FLAGS[@]}" "$APP/Contents/MacOS/JSONConverterPro"
+  codesign "${FLAGS[@]}" "$APP"
   codesign --verify --deep --strict "$APP" && echo "    signature OK (identity: $SIGN_ID)"
   mkdir -p dist/release
   rm -f "dist/release/JSONConverterPro-${VERSION}-macos-${ARCH}.dmg" "dist/JSONConverterPro-${VERSION}-macos-${ARCH}.dmg"
@@ -78,15 +102,20 @@ PLIST
   ln -s /Applications "$STAGE/Applications"
   hdiutil create -quiet -volname "JSON Converter Pro" -srcfolder "$STAGE" -ov -format UDZO "dist/release/JSONConverterPro-${VERSION}-macos-${ARCH}.dmg"
   rm -rf "$STAGE"
+  local DMG="dist/release/JSONConverterPro-${VERSION}-macos-${ARCH}.dmg"
+  if [ "$SIGN_ID" != "-" ]; then
+    codesign --force --timestamp --sign "$SIGN_ID" "$DMG"
+    notarize "$DMG"
+  else
+    echo "    (not notarized: set CODESIGN_IDENTITY and notarization credentials, see docs/MACOS_SIGNING.md)"
+  fi
   echo "    $APP"
-  echo "    dist/release/JSONConverterPro-${VERSION}-macos-${ARCH}.dmg"
+  echo "    $DMG"
 }
 
 case "$TARGET" in
   win) publish_win ;;
-  mac) publish_mac arm64; publish_mac x64 ;;
-  mac-arm64) publish_mac arm64 ;;
-  mac-x64) publish_mac x64 ;;
-  all) publish_mac arm64; publish_mac x64; publish_win; checksums ;;
-  *) echo "usage: $0 [mac|mac-arm64|mac-x64|win|all]"; exit 1 ;;
+  mac) publish_mac ;;
+  all) publish_mac; publish_win; checksums ;;
+  *) echo "usage: $0 [mac|win|all]"; exit 1 ;;
 esac

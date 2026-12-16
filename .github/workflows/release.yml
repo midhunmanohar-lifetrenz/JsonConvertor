@@ -31,11 +31,44 @@ jobs:
 
   macos:
     runs-on: macos-latest   # Apple Silicon runner
+    env:
+      # True only when the repository has the signing secrets. Secrets can't be tested directly in a step condition.
+      CAN_SIGN: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}
+      CAN_NOTARIZE: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.NOTARY_KEY_P8_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: '8.0.x' }
       - run: dotnet test JSONConverterPro.sln -c Release
+      # Signing and notarization run only when the repository has the secrets below (see docs/MACOS_SIGNING.md).
+      # Without them this still builds the unsigned DMGs exactly as before.
+      - name: Import the Developer ID certificate
+        if: env.CAN_SIGN == 'true'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          KC="$RUNNER_TEMP/build.keychain-db"; KCPASS="$(uuidgen)"
+          echo "$MACOS_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KCPASS" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KCPASS" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPASS" "$KC"
+          security list-keychains -d user -s "$KC" login.keychain-db
+          IDENTITY="$(security find-identity -v -p codesigning "$KC" | grep 'Developer ID Application' | head -1 | sed -E 's/.*"(.*)"/\1/')"
+          [ -n "$IDENTITY" ] || { echo "No Developer ID Application identity in the certificate"; exit 1; }
+          echo "CODESIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          rm -f "$RUNNER_TEMP/cert.p12"
+      - name: Prepare the notarization key
+        if: env.CAN_NOTARIZE == 'true'
+        env:
+          NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+        run: |
+          echo "$NOTARY_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          echo "NOTARY_KEY_PATH=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+          echo "NOTARY_KEY_ID=${{ secrets.NOTARY_KEY_ID }}" >> "$GITHUB_ENV"
+          echo "NOTARY_ISSUER=${{ secrets.NOTARY_ISSUER }}" >> "$GITHUB_ENV"
       - run: ./publish.sh mac
       - uses: actions/upload-artifact@v4
         with: { name: macos-release, path: dist/release/*.dmg }

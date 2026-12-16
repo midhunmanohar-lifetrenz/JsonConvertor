@@ -10,8 +10,8 @@ Everything runs on your computer. Nothing is uploaded, and there is no account o
 - **Portable:** unzip `JSONConverterPro-1.0.1-win-x64-portable.zip` and run `JSONConverterPro.exe`. Nothing is installed.
 - If SmartScreen says "Windows protected your PC", choose **More info → Run anyway**. This appears because the app is not code-signed yet.
 
-**macOS 11 or later**
-- Apple Silicon Macs (M1 and later) use `JSONConverterPro-1.0.1-macos-arm64.dmg`. Intel Macs use `JSONConverterPro-1.0.1-macos-x64.dmg`. Open it and drag **JSON Converter Pro** into **Applications**.
+**macOS 11 or later (Apple Silicon: M1, M2, M3, M4)**
+- The Mac app is for Apple Silicon (M1 and later). Open `JSONConverterPro-1.0.1-macos-arm64.dmg` and drag **JSON Converter Pro** into **Applications**.
 - The first time, macOS says it "could not verify" the app, because it isn't notarized by Apple yet. Click **Done** (not *Move to Bin*), then open **System Settings → Privacy & Security**, scroll to **Security**, click **Open Anyway** next to *"JSON Converter Pro" was blocked*, enter your Mac password and confirm. After that it opens normally.
 - Terminal alternative: `xattr -dr com.apple.quarantine "/Applications/JSON Converter Pro.app"`
 
