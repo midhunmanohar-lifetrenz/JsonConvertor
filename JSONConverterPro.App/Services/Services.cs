@@ -99,6 +99,8 @@ public interface IDialogService
     /// <summary>Shows the system Save As dialog; returns the chosen path or null if cancelled.</summary>
     Task<string?> SaveFileAsync(string suggestedName, string extension, string typeLabel, string? startFolder);
     Task<bool> ConfirmAsync(string title, string message, string yes, string no);
+    /// <summary>Puts text on the system clipboard; returns false when the clipboard isn't available.</summary>
+    Task<bool> SetClipboardTextAsync(string text);
 }
 
 public sealed class DialogService : IDialogService
@@ -146,6 +148,20 @@ public sealed class DialogService : IDialogService
             FileTypeChoices = new[] { new FilePickerFileType(typeLabel) { Patterns = new[] { "*." + extension } } }
         });
         return file?.TryGetLocalPath();
+    }
+
+    public async Task<bool> SetClipboardTextAsync(string text)
+    {
+        try
+        {
+            var clipboard = Owner?.Clipboard;
+            if (clipboard == null) return false;
+            var data = new Avalonia.Input.DataTransfer();
+            data.Add(Avalonia.Input.DataTransferItem.CreateText(text));
+            await clipboard.SetDataAsync(data);
+            return true;
+        }
+        catch { return false; }
     }
 
     public async Task<bool> ConfirmAsync(string title, string message, string yes, string no)

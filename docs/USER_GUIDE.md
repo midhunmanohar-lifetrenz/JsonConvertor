@@ -25,6 +25,9 @@ You don't need .NET, Excel or Python. Everything the app needs is included.
    - If the JSON contains several lists, choose the one you want under **Data array**.
    - **Format** tidies the JSON so it's easier to read.
 3. Click **Download Excel** or **Download CSV**, then choose where to save the file.
+   Or click **Copy data** to put the converted data on the clipboard instead, with the header row first. Paste it into Excel, Numbers or Google Sheets and each value lands in its own cell. Nothing is saved to disk.
+
+**Copy data** uses the same options, column rules and masking as the downloads, and copies every record, not only the rows shown in the preview. If the result is very large (over 50 MB), use Download instead. If you have chosen *Send object arrays to separate sheets*, only the main table is copied.
 
 Preview tools:
 - **Search rows** filters the rows shown in the preview.

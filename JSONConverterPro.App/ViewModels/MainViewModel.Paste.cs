@@ -244,6 +244,85 @@ public partial class MainViewModel
         }
     }
 
+    /// <summary>Largest amount of text put on the clipboard; bigger results should be downloaded instead.</summary>
+    public const long MaxCopyBytes = 50L * 1024 * 1024;
+
+    /// <summary>
+    /// Copies the converted data (header row first) to the clipboard as tab-separated text, which pastes into
+    /// Excel, Numbers or Google Sheets as separate cells. It uses the same conversion as Download, with the same options,
+    /// column rules and masking, and covers every record, not only the rows shown in the preview.
+    /// </summary>
+    [RelayCommand]
+    private async Task CopyDataAsync()
+    {
+        if (IsBusy) return;
+        if (_pasteFile == null || _pasteSource == null || !PasteIsOk)
+        {
+            Banner(PasteIsError ? "Fix the JSON first. The problem is shown above the preview." : "Paste some valid JSON first.", "warning", false);
+            return;
+        }
+        string work = Path.Combine(TempDir, $"copy-{Guid.NewGuid():N}");
+        string snapshot = Path.Combine(work, "input.json");
+        try { Directory.CreateDirectory(work); File.Copy(_pasteFile, snapshot, true); }
+        catch (Exception ex) { TryDeleteDir(work); Banner(_files.Describe(ex), "error", false); return; }
+
+        var settings = ToSettings();
+        settings.OutputFormat = OutputFormat.Csv;
+        settings.CsvDelimiter = CsvDelimiter.Tab;
+        settings.CsvEncoding = CsvEncoding.Utf8;      // no byte-order mark: this is text for the clipboard
+        var src = _pasteSource;
+        IsBusy = true; ShowBanner = false; ProgressPercent = 0; StatusText = "Copying…"; ProgressText = "";
+        var cts = _convertCts = new CancellationTokenSource();
+        var progress = new Progress<ConversionProgress>(p =>
+        {
+            ProgressPercent = p.Fraction * 100;
+            ProgressText = p.Records > 0 ? $"{p.Phase} {p.Records:N0} records" : p.Phase;
+        });
+        ConversionResult result;
+        string? text = null;
+        long size = 0;
+        try
+        {
+            var req = new ConversionRequest { InputPath = snapshot, Source = src, Settings = settings, OutputDirectory = work, OutputBaseName = "copy" };
+            result = await Task.Run(() => _conv.Convert(req, progress, cts.Token));
+            if (result.Success)
+            {
+                string main = result.OutputFiles[0];
+                size = new FileInfo(main).Length;
+                if (size <= MaxCopyBytes) text = await File.ReadAllTextAsync(main, new System.Text.UTF8Encoding(false));
+            }
+        }
+        catch (Exception ex)
+        {
+            result = new ConversionResult { Message = _files.Describe(ex) };
+            _log.LogError(ex, "Copy failed");
+        }
+        finally
+        {
+            IsBusy = false; _convertCts = null; cts.Dispose();
+            TryDeleteDir(work);
+        }
+
+        if (result.Cancelled) { StatusText = "Cancelled"; Banner("Copying was cancelled. Nothing was copied.", "warning", false); return; }
+        if (!result.Success) { StatusText = "Failed"; Banner(result.Message, "error", false); return; }
+        if (text == null)
+        {
+            StatusText = "";
+            Banner($"The result is too large to copy ({FileSizeHelper.Format(size)}). Use Download CSV or Download Excel instead.", "warning", false);
+            return;
+        }
+        if (text.EndsWith("\r\n", StringComparison.Ordinal)) text = text[..^2];   // no empty row after the last record
+        if (!await _dialogs.SetClipboardTextAsync(text))
+        {
+            StatusText = "Failed";
+            Banner("The clipboard isn't available right now. Use Download instead.", "error", false);
+            return;
+        }
+        StatusText = "Copied"; ProgressPercent = 100; ProgressText = "";
+        string linked = result.OutputFiles.Count > 1 ? $" Only the main table was copied; the {result.OutputFiles.Count - 1} linked table(s) are available through Download." : "";
+        Banner($"Copied {result.RowsWritten:N0} row{(result.RowsWritten == 1 ? "" : "s")} with the header to the clipboard. Paste into Excel or Google Sheets.{linked}", "success", false);
+    }
+
     [RelayCommand] private Task DownloadExcelAsync() => DownloadAsync(OutputFormat.Excel);
     [RelayCommand] private Task DownloadCsvAsync() => DownloadAsync(OutputFormat.Csv);
 

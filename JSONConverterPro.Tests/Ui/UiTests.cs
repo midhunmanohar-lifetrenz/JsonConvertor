@@ -38,6 +38,9 @@ public sealed class FakeDialogs : IDialogService
         SaveRequests.Add(suggestedName + "." + extension);
         return Task.FromResult(SavePaths.Count > 0 ? SavePaths.Dequeue() : null);
     }
+    public string? Clipboard { get; private set; }
+    public bool ClipboardAvailable { get; set; } = true;
+    public Task<bool> SetClipboardTextAsync(string text) { if (ClipboardAvailable) Clipboard = text; return Task.FromResult(ClipboardAvailable); }
     public int ConfirmPrompts { get; private set; }
     public Task<bool> ConfirmAsync(string title, string message, string yes, string no) { ConfirmPrompts++; return Task.FromResult(ConfirmAnswer); }
 }
@@ -549,5 +552,58 @@ public class UiTests
         vm.ClearFilesCommand.Execute(null);
         vm.Shutdown();
         Directory.Delete(outDir, true);
+    }
+
+    // ------------------------------------------------------------------ copy converted data
+
+    [AvaloniaFact]
+    public void CopyData_PutsHeaderAndEveryRecordOnTheClipboard_WithColumnRules()
+    {
+        var (win, vm, dlg) = Create();
+        string many = "[" + string.Join(",", Enumerable.Range(1, 30).Select(i => $"{{\"id\":{i},\"name\":\"Name {i}\",\"note\":\"a,b\\tc\",\"secret\":\"s{i}\"}}")) + "]";
+        SetPaste(vm, many);
+        Assert.Equal(10, vm.PastePreviewRows.Count);                       // the preview shows only 10 records
+        vm.ColumnRows.First(c => c.Name == "secret").MaskIndex = 1;        // redact
+        vm.ColumnRows.First(c => c.Name == "note").Include = false;
+        WaitForPaste(vm);
+
+        Pump(vm.CopyDataCommand.ExecuteAsync(null));
+
+        Assert.NotNull(dlg.Clipboard);
+        var lines = dlg.Clipboard!.Split("\r\n");
+        Assert.Equal(31, lines.Length);                                    // header + all 30 records, no trailing empty row
+        var header = lines[0].Split('\t');
+        Assert.Equal(new[] { "id", "name", "secret" }, header);            // header first, excluded column gone
+        Assert.Equal(new[] { "30", "Name 30", "[REDACTED]" }, lines[30].Split('\t'));
+        Assert.DoesNotContain(dlg.Clipboard, ch => ch == (char)0xFEFF);    // no byte-order mark
+        Assert.Equal("Copied", vm.StatusText);
+        Assert.Contains("30 rows", vm.BannerText);
+        Assert.Empty(dlg.SaveRequests);                                    // copying never opens a Save dialog
+        Assert.False(Directory.Exists(Path.Combine(MainViewModel.TempDir)) && Directory.GetDirectories(MainViewModel.TempDir).Any(d => Path.GetFileName(d).StartsWith("copy-")));
+        vm.Shutdown();
+    }
+
+    [AvaloniaFact]
+    public void CopyData_QuotesValuesThatContainTabsOrNewlines_AndRefusesWhenNothingIsValid()
+    {
+        var (win, vm, dlg) = Create();
+        Pump(vm.CopyDataCommand.ExecuteAsync(null));                       // nothing pasted yet
+        Assert.Null(dlg.Clipboard);
+        Assert.Contains("Paste some valid JSON", vm.BannerText);
+
+        SetPaste(vm, "[{\"a\":\"x\\ty\",\"b\":\"line1\\nline2\"}]");
+        Pump(vm.CopyDataCommand.ExecuteAsync(null));
+        Assert.Equal("a\tb\r\n\"x\ty\"\t\"line1\nline2\"", dlg.Clipboard);   // quoted, so they stay in one cell when pasted
+
+        SetPaste(vm, "[{\"a\":");                                         // invalid JSON
+        Assert.True(vm.PasteIsError);
+        Pump(vm.CopyDataCommand.ExecuteAsync(null));
+        Assert.Contains("Fix the JSON first", vm.BannerText);
+
+        dlg.ClipboardAvailable = false;
+        SetPaste(vm, "[{\"a\":1}]");
+        Pump(vm.CopyDataCommand.ExecuteAsync(null));
+        Assert.Contains("clipboard isn't available", vm.BannerText);
+        vm.Shutdown();
     }
 }
