@@ -154,7 +154,7 @@
               <Button Classes="soft" Content="Cancel" Command="{Binding CancelCommand}" />
             </StackPanel>
           </Grid>
-          <Button Grid.Column="2" Classes="soft" Content="Copy data" Command="{Binding CopyDataCommand}" Margin="0,0,10,0"
+          <Button Grid.Column="2" Classes="soft" Content="Copy data" Command="{Binding CopyDataCommand}" Margin="0,0,10,0" Padding="22,10" FontWeight="SemiBold"
                   ToolTip.Tip="Copy the converted data, with the header row, to paste into Excel or Google Sheets" />
           <Button Grid.Column="3" Classes="primary" Content="Download Excel" Command="{Binding DownloadExcelCommand}" Margin="0,0,10,0" />
           <Button Grid.Column="4" Classes="dark" Content="Download CSV" Command="{Binding DownloadCsvCommand}" />
